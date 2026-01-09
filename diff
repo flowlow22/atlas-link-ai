@@ -1,0 +1,96 @@
+import express from "express";
+import axios from "axios";
+import cheerio from "cheerio";
+import OpenAI from "openai";
+
+const app = express();
+app.use(express.urlencoded({ extended: true }));
+app.use(express.json());
+
+const openai = new OpenAI({
+  apiKey: process.env.OPENAI_API_KEY
+});
+
+async function scrapePage(url) {
+  const response = await axios.get(url, {
+    headers: {
+      "User-Agent": "Mozilla/5.0"
+    }
+  });
+
+  const $ = cheerio.load(response.data);
+  $("script, style, nav, footer, header").remove();
+
+  return $("body").text().replace(/\s+/g, " ").trim();
+}
+
+app.get("/", (req, res) => {
+  res.send(`
+    <html>
+      <head>
+        <title>Atlas Link AI</title>
+        <style>
+          body { font-family: Arial; max-width: 800px; margin: 40px auto; }
+          input, textarea, button { width: 100%; padding: 10px; margin-top: 10px; }
+          button { background: black; color: white; }
+          pre { background: #f4f4f4; padding: 15px; white-space: pre-wrap; }
+        </style>
+      </head>
+      <body>
+        <h1>Atlas-Style Link Answering AI</h1>
+        <form method="POST" action="/analyze">
+          <input name="url" placeholder="Paste link here" required />
+          <textarea name="questions" rows="6" placeholder="Paste questions here" required></textarea>
+          <button type="submit">Answer</button>
+        </form>
+      </body>
+    </html>
+  `);
+});
+
+app.post("/analyze", async (req, res) => {
+  try {
+    const { url, questions } = req.body;
+
+    const content = await scrapePage(url);
+
+    const prompt = `
+You are a strict factual AI.
+
+RULES:
+- Answer ONLY using the provided content.
+- Never guess.
+- If missing, say "Not found in the provided source."
+
+CONTENT:
+${content}
+
+QUESTIONS:
+${questions}
+`;
+
+    const completion = await openai.chat.completions.create({
+      model: "gpt-4o-mini",
+      temperature: 0.2,
+      messages: [{ role: "user", content: prompt }]
+    });
+
+    res.send(`
+      <html>
+        <body style="font-family: Arial; max-width: 800px; margin: 40px auto;">
+          <h2>Answers</h2>
+          <pre>${completion.choices[0].message.content}</pre>
+          <a href="/">← Back</a>
+        </body>
+      </html>
+    `);
+  } catch (err) {
+    console.error(err);
+    res.status(500).send("Error processing the request.");
+  }
+});
+
+const PORT = process.env.PORT || 3000;
+app.listen(PORT, () => {
+  console.log("Server running on port", PORT);
+});
